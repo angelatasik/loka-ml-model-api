@@ -16,6 +16,9 @@ jobs:
     name: Lint, format and test
     runs-on: ubuntu-latest
 
+    env:
+      DATABASE_URL: "sqlite+pysqlite:///:memory:"
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
