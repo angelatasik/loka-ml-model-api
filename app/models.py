@@ -69,3 +69,30 @@ class ModelCall(Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
     response: Mapped[str] = mapped_column(Text, nullable=False)
     duration: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class AsyncJob(Base):
+    """Track an asynchronous ML model execution."""
+
+    __tablename__ = "async_jobs"
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid4()),
+    )
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id"),
+        nullable=False,
+        index=True,
+    )
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20),
+        default="pending",
+        nullable=False,
+    )
+    response: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )

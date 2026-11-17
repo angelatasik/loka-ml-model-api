@@ -2,14 +2,15 @@ from datetime import UTC, datetime
 from time import perf_counter
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Response, status
+from fastapi import BackgroundTasks, Depends, FastAPI, Response, status
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user_id
 from app.database import get_db
+from app.jobs import execute_model_job
 from app.ml_model import super_chat_gpt_like_model
-from app.models import ModelCall
-from app.schemas import ModelRequest, ModelResponse
+from app.models import AsyncJob, ModelCall
+from app.schemas import AsyncModelResponse, ModelRequest, ModelResponse
 
 app = FastAPI(
     title="Loka ML Model API",
@@ -49,3 +50,31 @@ def call_model(
     db.commit()
 
     return ModelResponse(response=response)
+
+
+@app.post(
+    "/async_call_model",
+    response_model=AsyncModelResponse,
+    status_code=status.HTTP_200_OK,
+)
+def async_call_model(
+    request: ModelRequest,
+    background_tasks: BackgroundTasks,
+    user_id: Annotated[str, Depends(get_current_user_id)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AsyncModelResponse:
+    """Create an asynchronous model job and return its ID."""
+
+    job = AsyncJob(
+        user_id=user_id,
+        prompt=request.prompt,
+        status="pending",
+    )
+
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    background_tasks.add_task(execute_model_job, job.id)
+
+    return AsyncModelResponse(job_id=job.id)
