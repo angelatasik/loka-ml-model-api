@@ -9,6 +9,9 @@ description = "REST API for ML model inference"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi[standard]>=0.115,<1.0",
+    "pydantic-settings>=2,<3",
+    "sqlalchemy>=2,<3",
+    "psycopg[binary]>=3,<4"
 ]
 
 [project.optional-dependencies]
