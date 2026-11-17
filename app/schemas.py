@@ -7,3 +7,9 @@ class ModelRequest(BaseModel):
 
 class ModelResponse(BaseModel):
     response: str
+
+
+class AsyncModelResponse(BaseModel):
+    """Response returned when an asynchronous model job is created."""
+
+    job_id: str

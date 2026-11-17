@@ -1,0 +1,156 @@
+"""Tests for asynchronous ML model jobs."""
+
+from unittest.mock import patch
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.jobs import execute_model_job
+from app.models import AsyncJob, ModelCall, User
+
+
+def test_async_call_model_creates_job(client, db_session, auth_headers):
+    """An authenticated request creates a job and returns its ID."""
+
+    with patch("app.main.execute_model_job"):
+        response = client.post(
+            "/async_call_model",
+            json={"prompt": "Hello async"},
+            headers=auth_headers,
+        )
+
+    assert response.status_code == 200
+
+    job_id = response.json()["job_id"]
+    assert isinstance(job_id, str)
+
+    job = db_session.get(AsyncJob, job_id)
+
+    assert job is not None
+    assert job.prompt == "Hello async"
+    assert job.status == "pending"
+    assert job.response is None
+
+
+def test_async_call_model_requires_authentication(client):
+    """Requests without an API key are rejected."""
+
+    response = client.post(
+        "/async_call_model",
+        json={"prompt": "Hello"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_async_call_model_rejects_empty_prompt(client, auth_headers):
+    """An empty prompt is rejected."""
+
+    response = client.post(
+        "/async_call_model",
+        json={"prompt": ""},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422
+
+
+def test_execute_model_job_completes_and_saves_result(db_session, monkeypatch):
+    """A background job saves its result and execution details."""
+
+    user = User()
+    db_session.add(user)
+    db_session.flush()
+
+    job = AsyncJob(
+        user_id=user.id,
+        prompt="Hello background",
+        status="pending",
+    )
+
+    db_session.add(job)
+    db_session.commit()
+
+    user_id = user.id
+    job_id = job.id
+
+    # Give the background function its own database session.
+    from app import jobs
+
+    monkeypatch.setattr(
+        jobs,
+        "SessionLocal",
+        lambda: Session(db_session.get_bind()),
+    )
+
+    execute_model_job(job_id)
+
+    # Reload the updated job from the database.
+    db_session.expire_all()
+
+    updated_job = db_session.get(AsyncJob, job_id)
+
+    assert updated_job is not None
+    assert updated_job.status == "completed"
+    assert updated_job.response == ("dummy response from prompt: Hello background")
+
+    model_call = db_session.scalar(
+        select(ModelCall).where(ModelCall.user_id == user_id)
+    )
+
+    assert model_call is not None
+    assert model_call.prompt == "Hello background"
+    assert model_call.response == updated_job.response
+    assert model_call.duration >= 0
+    assert model_call.timestamp is not None
+
+
+def test_execute_model_job_marks_failed_on_model_error(db_session, monkeypatch):
+    """A failed model execution marks the job as failed."""
+
+    user = User()
+    db_session.add(user)
+    db_session.flush()
+
+    job = AsyncJob(
+        user_id=user.id,
+        prompt="Failing prompt",
+        status="pending",
+    )
+
+    db_session.add(job)
+    db_session.commit()
+
+    job_id = job.id
+
+    from app import jobs
+
+    monkeypatch.setattr(
+        jobs,
+        "SessionLocal",
+        lambda: Session(db_session.get_bind()),
+    )
+
+    def failing_model(prompt: str) -> str:
+        raise RuntimeError("Model execution failed")
+
+    monkeypatch.setattr(
+        jobs,
+        "super_chat_gpt_like_model",
+        failing_model,
+    )
+
+    with pytest.raises(RuntimeError, match="Model execution failed"):
+        execute_model_job(job_id)
+
+    db_session.expire_all()
+
+    updated_job = db_session.get(AsyncJob, job_id)
+
+    assert updated_job is not None
+    assert updated_job.status == "failed"
+    assert updated_job.response is None
+
+    model_calls = db_session.scalars(select(ModelCall)).all()
+    assert model_calls == []
