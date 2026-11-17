@@ -154,3 +154,104 @@ def test_execute_model_job_marks_failed_on_model_error(db_session, monkeypatch):
 
     model_calls = db_session.scalars(select(ModelCall)).all()
     assert model_calls == []
+
+
+def test_async_call_status_returns_completed_job(client, db_session, auth_headers):
+    """Return the status and response of a completed job."""
+
+    user = db_session.query(User).first()
+
+    job = AsyncJob(
+        user_id=user.id,
+        prompt="Hello",
+        status="completed",
+        response="dummy response from prompt: Hello",
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    response = client.get(
+        "/async_call_status",
+        params={"job_id": job.id},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "job_status": "completed",
+        "response": "dummy response from prompt: Hello",
+    }
+
+
+def test_async_call_status_returns_pending_job(client, db_session, auth_headers):
+    """Return a pending job with no model response."""
+
+    user = db_session.query(User).first()
+
+    job = AsyncJob(
+        user_id=user.id,
+        prompt="Hello",
+        status="pending",
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    response = client.get(
+        "/async_call_status",
+        params={"job_id": job.id},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "job_status": "pending",
+        "response": None,
+    }
+
+
+def test_async_call_status_returns_404_for_unknown_job(client, auth_headers):
+    """Reject requests for jobs that do not exist."""
+
+    response = client.get(
+        "/async_call_status",
+        params={"job_id": "nonexistent-job"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 404
+
+
+def test_async_call_status_rejects_other_users_job(client, db_session, auth_headers):
+    """Prevent users from accessing another user's jobs."""
+
+    another_user = User()
+    db_session.add(another_user)
+    db_session.flush()
+
+    job = AsyncJob(
+        user_id=another_user.id,
+        prompt="Private prompt",
+        status="completed",
+        response="Private response",
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    response = client.get(
+        "/async_call_status",
+        params={"job_id": job.id},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 404
+
+
+def test_async_call_status_requires_authentication(client):
+    """Reject status requests without an API key."""
+
+    response = client.get(
+        "/async_call_status",
+        params={"job_id": "some-job-id"},
+    )
+
+    assert response.status_code == 401
