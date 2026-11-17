@@ -16,5 +16,15 @@ services:
       timeout: 5s
       retries: 5
 
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://loka:loka@db:5432/loka_db
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   postgres_data:
