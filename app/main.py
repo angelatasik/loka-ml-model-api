@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from time import perf_counter
 from typing import Annotated
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Response, status
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user_id
@@ -10,7 +10,12 @@ from app.database import get_db
 from app.jobs import execute_model_job
 from app.ml_model import super_chat_gpt_like_model
 from app.models import AsyncJob, ModelCall
-from app.schemas import AsyncModelResponse, ModelRequest, ModelResponse
+from app.schemas import (
+    AsyncJobStatusResponse,
+    AsyncModelResponse,
+    ModelRequest,
+    ModelResponse,
+)
 
 app = FastAPI(
     title="Loka ML Model API",
@@ -78,3 +83,29 @@ def async_call_model(
     background_tasks.add_task(execute_model_job, job.id)
 
     return AsyncModelResponse(job_id=job.id)
+
+
+@app.get(
+    "/async_call_status",
+    response_model=AsyncJobStatusResponse,
+    status_code=status.HTTP_200_OK,
+)
+def async_call_status(
+    job_id: str,
+    user_id: Annotated[str, Depends(get_current_user_id)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AsyncJobStatusResponse:
+    """Return the status and result of an asynchronous model job."""
+
+    job = db.get(AsyncJob, job_id)
+
+    if job is None or job.user_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Job not found",
+        )
+
+    return AsyncJobStatusResponse(
+        job_status=job.status,
+        response=job.response,
+    )
