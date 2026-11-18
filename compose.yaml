@@ -1,0 +1,40 @@
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: loka
+      POSTGRES_PASSWORD: loka
+      POSTGRES_DB: loka_db
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loka -d loka_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  init:
+    build: .
+    command: ["python", "-m", "scripts.init_db"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://loka:loka@db:5432/loka_db
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://loka:loka@db:5432/loka_db
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+volumes:
+  postgres_data:
