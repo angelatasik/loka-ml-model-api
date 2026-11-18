@@ -1,5 +1,3 @@
-from datetime import UTC, datetime
-from time import perf_counter
 from typing import Annotated
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Response, status
@@ -7,9 +5,9 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_user_id
 from app.database import get_db
+from app.inference import run_model_call
 from app.jobs import execute_model_job
-from app.ml_model import super_chat_gpt_like_model
-from app.models import AsyncJob, ModelCall
+from app.models import AsyncJob
 from app.quota import reserve_model_call
 from app.schemas import (
     AsyncJobStatusResponse,
@@ -41,25 +39,21 @@ def call_model(
     user_id: Annotated[str, Depends(get_current_user_id)],
     db: Annotated[Session, Depends(get_db)],
 ) -> ModelResponse:
-    """Execute the ML model and persist the invocation result."""
+    """Execute the model and persist the outcome of the invocation."""
     reserve_model_call(db, user_id)
     db.commit()
 
-    timestamp = datetime.now(UTC)
-    start_time = perf_counter()
-    response = super_chat_gpt_like_model(request.prompt)
-    duration = perf_counter() - start_time
-
-    model_call = ModelCall(
-        user_id=user_id,
-        timestamp=timestamp,
-        prompt=request.prompt,
-        response=response,
-        duration=duration,
-    )
+    model_call = run_model_call(user_id, request.prompt)
+    response = model_call.response
 
     db.add(model_call)
     db.commit()
+
+    if response is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Model execution failed",
+        )
 
     return ModelResponse(response=response)
 

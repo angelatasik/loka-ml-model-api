@@ -1,48 +1,33 @@
 """Background execution of asynchronous ML model jobs."""
 
-from datetime import UTC, datetime
-from time import perf_counter
+from sqlalchemy import update
 
 from app.database import SessionLocal
-from app.ml_model import super_chat_gpt_like_model
-from app.models import AsyncJob, ModelCall
+from app.inference import run_model_call
+from app.models import AsyncJob
 
 
 def execute_model_job(job_id: str) -> None:
-    """Execute an ML model job and save its result."""
-
+    """Claim a pending job, execute it, and save its outcome."""
     with SessionLocal() as db:
-        job = db.get(AsyncJob, job_id)
+        statement = (
+            update(AsyncJob)
+            .where(AsyncJob.id == job_id, AsyncJob.status == "pending")
+            .values(status="running")
+            .returning(AsyncJob)
+        )
+        job = db.scalar(statement)
 
         if job is None:
             return
 
-        job.status = "running"
+        user_id = job.user_id
+        prompt = job.prompt
         db.commit()
 
-        timestamp = datetime.now(UTC)
-        start_time = perf_counter()
+        model_call = run_model_call(user_id, prompt)
 
-        try:
-            response = super_chat_gpt_like_model(job.prompt)
-            duration = perf_counter() - start_time
-
-            job.response = response
-            job.status = "completed"
-
-            model_call = ModelCall(
-                user_id=job.user_id,
-                timestamp=timestamp,
-                prompt=job.prompt,
-                response=response,
-                duration=duration,
-            )
-
-            db.add(model_call)
-            db.commit()
-
-        except Exception:
-            db.rollback()
-            job.status = "failed"
-            db.commit()
-            raise
+        job.status = model_call.status
+        job.response = model_call.response
+        db.add(model_call)
+        db.commit()

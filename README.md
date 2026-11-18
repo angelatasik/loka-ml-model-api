@@ -178,17 +178,13 @@ Authenticates the user, executes the ML model synchronously, and saves the execu
 }
 ```
 
-Each successful execution creates a `ModelCall` record containing:
+Each request that reaches the model creates a `ModelCall` record containing the user ID, UTC timestamp, prompt, response, execution duration in seconds, and status (`completed` or `failed`).
 
-- User ID
-- Timestamp (UTC)
-- Prompt
-- Model response
-- Execution duration in seconds
+If the model raises an exception, the API returns `500 Internal Server Error`. The failed call is recorded with a `NULL` response and consumes one of the user's three calls.
 
 ### POST /async_call_model
 
-Creates an asynchronous model execution job and schedules background processing.
+Authenticates the user, creates a background job, and returns its ID so the client can check the result later.
 
 **Request:**
 
@@ -206,7 +202,11 @@ Creates an asynchronous model execution job and schedules background processing.
 }
 ```
 
-The job is initially stored with a `pending` status. Background processing updates the status and persists successful execution details.
+When the API accepts the request, it saves the job as `pending` and reserves one call from the user's shared three-call quota in the same transaction.
+
+The worker marks the job as `running` and executes the model. It then saves the final job status (`completed` or `failed`) and the corresponding `ModelCall` record in a single transaction.
+
+Use `GET /async_call_status?job_id=<job_id>` to retrieve the result. If the model fails, the status endpoint returns `200 OK` with `job_status` set to `failed` and `response` set to `null`. The job still counts as the one call reserved at submission.
 
 ### GET /async_call_status
 
@@ -388,27 +388,41 @@ A PostgreSQL 16 service is started and initialized during CI before the integrat
 
 The workflow provides the PostgreSQL `DATABASE_URL` automatically, allowing the concurrency test to execute without additional configuration.
 
-## Existing Database Migration
+ ## Existing Database Migration
 
-Fresh databases are initialized automatically through Docker Compose using the current SQLAlchemy models.
+Docker Compose initializes fresh databases automatically using the current SQLAlchemy models. The migrations below apply to existing PostgreSQL databases.
 
-For databases created before the introduction of the model-call limit, the following migration is available:
-
-```text
-scripts/migrations/001_add_user_call_limit.sql
-```
-
-The migration adds the `calls_used` column and backfills the counter using existing model-call records and unfinished asynchronous jobs.
-
-Apply it only to an existing database that requires the migration:
+Before applying a migration, stop the API and keep PostgreSQL running.
 
 ```bash
-docker compose exec -T db psql -v ON_ERROR_STOP=1 -U loka -d loka_db < scripts/migrations/001_add_user_call_limit.sql
+docker compose stop api
+docker compose up -d --wait db
+docker compose run --rm --build init
 ```
 
-**Important:** This migration must only be applied once because its historical data backfill is not safe to repeat.
+### 001 — Add the per-user model-call limit
 
-Migration tracking is managed manually using the `schema_migrations` table. Check whether `001_add_user_call_limit` has already been recorded before applying the migration.
+Apply this migration once if the `users` table does not yet have a `calls_used` column. It adds the column and backfills each user's counter from existing model-call records and asynchronous jobs with a status of `pending`, `running`, or `failed`.
+
+```bash
+docker compose exec -T db psql -1 -v ON_ERROR_STOP=1 -U loka -d loka_db -f - < scripts/migrations/001_add_user_call_limit.sql
+```
+
+**Apply migration 001 only once.** Repeating the backfill can count an existing asynchronous job twice.
+
+### 002 — Record successful and failed model calls
+
+Apply this migration once if the `model_calls` table does not yet have a `status` column. It marks existing records as `completed` and allows failed executions to store a `NULL` response.
+
+```bash
+docker compose exec -T db psql -v ON_ERROR_STOP=1 -U loka -d loka_db < scripts/migrations/002_add_model_call_status.sql
+```
+
+If both migrations apply, run `001` before `002`. Once the schema is ready, rebuild and start the application.
+
+```bash
+docker compose up -d --build
+```
 
 ## Implementation Notes
 

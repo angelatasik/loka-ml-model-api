@@ -3,7 +3,16 @@
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -58,6 +67,14 @@ class ModelCall(Base):
 
     __tablename__ = "model_calls"
 
+    __table_args__ = (
+        CheckConstraint(
+            "(status = 'completed' AND response IS NOT NULL) OR "
+            "(status = 'failed' AND response IS NULL)",
+            name="ck_model_calls_status_response",
+        ),
+    )
+
     id: Mapped[str] = mapped_column(
         String(36),
         primary_key=True,
@@ -73,7 +90,12 @@ class ModelCall(Base):
         nullable=False,
     )
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
-    response: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        server_default="completed",
+    )
+    response: Mapped[str | None] = mapped_column(Text, nullable=True)
     duration: Mapped[float] = mapped_column(Float, nullable=False)
 
 
