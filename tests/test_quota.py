@@ -32,7 +32,7 @@ def test_fourth_model_call_is_rejected(client, db_session, auth_headers):
             headers=auth_headers,
         )
 
-    with patch("app.main.super_chat_gpt_like_model") as mock_model:
+    with patch("app.inference.super_chat_gpt_like_model") as mock_model:
         response = client.post(
             "/call_model",
             json={"prompt": "Fourth call"},

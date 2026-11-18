@@ -19,6 +19,21 @@ jobs:
     env:
       DATABASE_URL: "sqlite+pysqlite:///:memory:"
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: loka
+          POSTGRES_PASSWORD: loka
+          POSTGRES_DB: loka_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U loka -d loka_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -39,5 +54,15 @@ jobs:
       - name: Check formatting
         run: ruff format --check .
 
-      - name: Run tests
+      - name: Run SQLite tests
         run: pytest -v -m "not postgres"
+
+      - name: Initialize PostgreSQL database
+        env:
+          DATABASE_URL: postgresql+psycopg://loka:loka@localhost:5432/loka_db
+        run: python -m scripts.init_db
+
+      - name: Run PostgreSQL concurrency test
+        env:
+          DATABASE_URL: postgresql+psycopg://loka:loka@localhost:5432/loka_db
+        run: pytest tests/test_quota_postgres.py -v

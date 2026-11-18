@@ -50,6 +50,16 @@ def test_call_model_rejects_empty_prompt(client, auth_headers):
     assert response.status_code == 422
 
 
+def test_call_model_rejects_whitespace_only_prompt(client, auth_headers):
+    response = client.post(
+        "/call_model",
+        json={"prompt": "   "},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422
+
+
 def test_call_model_requires_prompt(client, auth_headers):
     response = client.post(
         "/call_model",
@@ -61,7 +71,7 @@ def test_call_model_requires_prompt(client, auth_headers):
 
 
 def test_call_model_uses_ml_model(client, auth_headers):
-    with patch("app.main.super_chat_gpt_like_model") as mock_model:
+    with patch("app.inference.super_chat_gpt_like_model") as mock_model:
         mock_model.return_value = "mocked response"
 
         response = client.post(
@@ -114,6 +124,7 @@ def test_call_model_saves_record(client, db_session, auth_headers):
     model_call = db_session.scalar(select(ModelCall))
 
     assert model_call is not None
+    assert model_call.status == "completed"
     assert model_call.prompt == "Database test"
     assert model_call.response == "dummy response from prompt: Database test"
     assert model_call.timestamp is not None
@@ -122,6 +133,36 @@ def test_call_model_saves_record(client, db_session, auth_headers):
     user = db_session.scalar(select(User))
     assert user is not None
     assert model_call.user_id == user.id
+
+
+def test_failed_call_is_recorded_and_consumes_one_slot(
+    client, db_session, auth_headers
+):
+    with patch(
+        "app.inference.super_chat_gpt_like_model",
+        side_effect=RuntimeError("Simulated model failure"),
+    ) as mock_model:
+        response = client.post(
+            "/call_model",
+            json={"prompt": "Failing prompt"},
+            headers=auth_headers,
+        )
+
+    mock_model.assert_called_once_with("Failing prompt")
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Model execution failed"}
+
+    db_session.expire_all()
+    user = db_session.scalars(select(User)).one()
+    model_call = db_session.scalars(select(ModelCall)).one()
+
+    assert user.calls_used == 1
+    assert model_call.user_id == user.id
+    assert model_call.prompt == "Failing prompt"
+    assert model_call.status == "failed"
+    assert model_call.response is None
+    assert model_call.timestamp is not None
+    assert model_call.duration >= 0
 
 
 def test_invalid_request_does_not_save_record(client, db_session, auth_headers):

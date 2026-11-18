@@ -1,5 +1,6 @@
 """PostgreSQL integration tests for model call quotas."""
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -13,8 +14,12 @@ from app.quota import MAX_MODEL_CALLS, reserve_model_call
 
 @pytest.mark.postgres
 def test_concurrent_requests_cannot_exceed_quota():
+    database_url = os.environ.get("DATABASE_URL", "")
+    if not database_url.startswith("postgresql"):
+        pytest.skip("requires a PostgreSQL DATABASE_URL")
+
     engine = create_engine(
-        "postgresql+psycopg://loka:loka@localhost:5432/loka_db",
+        database_url,
         pool_size=5,
         max_overflow=5,
     )
