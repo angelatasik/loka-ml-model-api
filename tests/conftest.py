@@ -1,6 +1,7 @@
 """Shared pytest fixtures for API tests."""
 
 import hashlib
+import os
 from collections.abc import Generator
 
 import pytest
@@ -9,9 +10,15 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.database import get_db
-from app.main import app
-from app.models import APIKey, Base, User
+# Configure the database before importing application modules.
+os.environ.setdefault(
+    "DATABASE_URL",
+    "sqlite+pysqlite:///:memory:",
+)
+
+from app.database import get_db  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import APIKey, Base, User  # noqa: E402
 
 
 @pytest.fixture

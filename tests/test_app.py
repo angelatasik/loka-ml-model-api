@@ -50,6 +50,16 @@ def test_call_model_rejects_empty_prompt(client, auth_headers):
     assert response.status_code == 422
 
 
+def test_call_model_rejects_whitespace_only_prompt(client, auth_headers):
+    response = client.post(
+        "/call_model",
+        json={"prompt": "   "},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422
+
+
 def test_call_model_requires_prompt(client, auth_headers):
     response = client.post(
         "/call_model",

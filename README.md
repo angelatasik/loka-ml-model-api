@@ -1,198 +1,166 @@
+
 # Loka ML Model API
 
-A REST API that exposes the ML team's Gen-AI chat model through authenticated endpoints, allowing it to be offered as a commercial service. Built with Python and FastAPI.
+A REST API built with Python and FastAPI that exposes a Gen-AI chat model through authenticated synchronous and asynchronous endpoints.
+
+The application supports PostgreSQL persistence, API-key authentication, background job processing, and a persistent per-user model-call limit.
 
 ## Tech Stack
 
 - Python 3.12+
-- FastAPI
-- Pydantic for request and response validation
+- FastAPI and Pydantic
 - PostgreSQL 16 and SQLAlchemy 2
 - Docker and Docker Compose
-- API-key authentication
-- FastAPI BackgroundTasks for asynchronous model execution
-- pytest and HTTPX for testing
-- Ruff for linting and formatting
-- GitHub Actions for CI
+- FastAPI BackgroundTasks
+- pytest and HTTPX
+- Ruff
+- GitHub Actions
 
 ## Features
 
-- Synchronous and asynchronous ML model execution
-
-- Background job creation and status retrieval
-
+- Synchronous ML model execution
+- Asynchronous model execution with job status tracking
 - API-key authentication and user-specific access control
-
-- PostgreSQL persistence of model execution details
-
-- Persistent limit of three model calls per user
-
+- PostgreSQL persistence of model calls and asynchronous jobs
+- Three model calls per user, shared across both execution endpoints
 - Atomic quota enforcement to prevent concurrent requests from exceeding the limit
-
 - Automated API, authentication, database, and concurrency tests
 
-## Local Setup
+## Getting Started
 
 ### Prerequisites
 
-- Python 3.12 or newer
 - Docker with Docker Compose
 
-### Installation
+### Run with Docker Compose
 
 1. Clone the repository and navigate to the project directory.
-2. Create and activate a virtual environment:
+
+2. Build and start the application:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   Docker Compose automatically:
+   - Starts PostgreSQL
+   - Waits for the database to become healthy
+   - Initializes the database tables
+   - Starts the FastAPI application
+
+3. Create a user and generate an API key:
+
+   ```bash
+   docker compose exec api python -m scripts.create_api_key
+   ```
+
+   Save the generated API key securely. It is displayed only once.
+
+4. Open Swagger UI:
+
+   http://127.0.0.1:8000/docs
+
+   Click **Authorize** and enter your generated API key.
+
+### Verify the Application
+
+Check the running services:
+
+```bash
+docker compose ps -a
+```
+
+The `db` and `api` services should be running, while the `init` service should have exited successfully.
+
+Check the health endpoint:
+
+```bash
+curl -i http://127.0.0.1:8000/health_check
+```
+
+Expected response: `204 No Content`.
+
+The health endpoint is a lightweight liveness check and does not verify database connectivity.
+
+## Local Development (Without the API Container)
+
+For development outside Docker, Python 3.12+ is required.
+
+1. Create and activate a virtual environment:
 
    ```bash
    python3 -m venv .venv
    source .venv/bin/activate
    ```
 
-3. Install the project and development dependencies:
+2. Install the project and development dependencies:
 
    ```bash
    python -m pip install -e ".[dev]"
    ```
 
-4. Create a `.env` file from the example:
+3. Create the environment file:
 
    ```bash
    cp .env.example .env
    ```
 
-   Configure `DATABASE_URL` in `.env` to match the PostgreSQL credentials in `compose.yaml`. With the provided local Docker configuration:
+   The local database configuration should be:
 
    ```env
    DATABASE_URL=postgresql+psycopg://loka:loka@localhost:5432/loka_db
    ```
 
-5. Start PostgreSQL:
+4. Start PostgreSQL and initialize the database:
 
    ```bash
    docker compose up -d db
-   ```
-
-6. Initialize the database tables:
-
-   ```bash
    python -m scripts.init_db
    ```
 
-7. Create a user and generate an API key:
+5. Generate an API key:
 
    ```bash
    python -m scripts.create_api_key
    ```
 
-   Save the generated API key securely. It is displayed only once.
+6. Start the FastAPI development server:
 
-## Existing Database Migration
+   ```bash
+   fastapi dev app/main.py
+   ```
 
-Before applying the migration, check the `schema_migrations` table (if it exists) to ensure that `001_add_user_call_limit` has not already been applied.
+Swagger UI is available at http://127.0.0.1:8000/docs.
 
-For databases created before the introduction of the model-call limit, apply the migration:
-
-```bash
-docker compose exec -T db psql -v ON_ERROR_STOP=1 -U loka -d loka_db < scripts/migrations/001_add_user_call_limit.sql
-```
-
-The migration adds the `calls_used` column to the `users` table and initializes its value using existing model-call records and unfinished asynchronous jobs.
-
-**Important:** This migration contains a historical data backfill and must only be applied once to an existing database. Do not rerun it, as doing so could incorrectly increase call counters.
-
-### Migration Tracking
-
-Migration tracking is managed manually using the `schema_migrations` table.
-
-After successfully applying the migration, create the tracking table if it does not already exist:
-
-```bash
-docker compose exec db psql -U loka -d loka_db -c \
-"CREATE TABLE IF NOT EXISTS schema_migrations (
-    version VARCHAR(255) PRIMARY KEY,
-    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);"
-```
-
-Record the applied migration:
-
-```bash
-docker compose exec db psql -U loka -d loka_db -c \
-"INSERT INTO schema_migrations (version)
- VALUES ('001_add_user_call_limit')
- ON CONFLICT (version) DO NOTHING;"
-```
-
-Verify the recorded migration:
-
-```bash
-docker compose exec db psql -U loka -d loka_db -c \
-"SELECT version, applied_at FROM schema_migrations;"
-```
-
-The `schema_migrations` table records which migrations have been applied but does not automatically prevent SQL scripts from being executed again. Check the recorded versions before applying a migration to an existing database.
-
-For a fresh database initialized using the current SQLAlchemy models, the `calls_used` column is created automatically, so this migration is not required.
-
-## Running the API
-
-### Local Development
-
-Start the FastAPI development server:
-
-```bash
-fastapi dev app/main.py
-```
-
-### Docker Compose 
-
-Alternatively, build and start the API and PostgreSQL services:
-
-```bash
-docker compose up -d --build
-```
-
-When using Docker, initialize the database if it has not already been initialized:
-
-```bash
-docker compose exec api python -m scripts.init_db
-```
-
-Interactive API documentation (Swagger UI) is available at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
+The provided database credentials are intended for local development only.
 
 ## Authentication
 
-All model-related endpoints require a valid API key supplied in the `X-API-Key` header.
+All model-related endpoints require an API key in the `X-API-Key` request header:
 
 ```http
 X-API-Key: your-api-key
 ```
 
-API keys are associated with individual users and stored as SHA-256 hashes rather than plaintext.
+API keys are associated with users and stored as SHA-256 hashes rather than plaintext.
 
-In Swagger UI, click **Authorize** and enter the generated API key.
-
-Missing, invalid, or inactive API keys return HTTP `401 Unauthorized`.
-
-The `/health_check` endpoint does not require authentication.
+- Missing, invalid, or inactive API keys return `401 Unauthorized`.
+- Users can retrieve only their own asynchronous jobs.
+- The `/health_check` endpoint does not require authentication.
 
 ## API Endpoints
 
 ### GET /health_check
 
-Checks whether the application is running and responding to HTTP requests.
+Checks whether the application is running.
 
-**Request:** No parameters or request body required.
+**Response:** `204 No Content`
 
-**Response:**
-- Status: `204 No Content`
-- Body: Empty
-
-This is a lightweight liveness check and does not verify external dependencies.
+No authentication or request body is required.
 
 ### POST /call_model
 
-Authenticates the user, executes the ML model, and stores the invocation details in PostgreSQL.
+Authenticates the user, executes the ML model synchronously, and saves the execution details to PostgreSQL.
 
 **Request:**
 
@@ -202,9 +170,7 @@ Authenticates the user, executes the ML model, and stores the invocation details
 }
 ```
 
-**Successful response:**
-
-Status: `201 Created`
+**Response:** `201 Created`
 
 ```json
 {
@@ -212,19 +178,17 @@ Status: `201 Created`
 }
 ```
 
-**Database persistence:**
+Each successful execution creates a `ModelCall` record containing:
 
-Each successful model execution creates a `ModelCall` record containing:
-
-- `user_id`
-- `timestamp` (UTC)
-- `prompt`
-- `response`
-- `duration` (seconds)
+- User ID
+- Timestamp (UTC)
+- Prompt
+- Model response
+- Execution duration in seconds
 
 ### POST /async_call_model
 
-Authenticates the user, creates an asynchronous model execution job, and schedules it for background processing.
+Creates an asynchronous model execution job and schedules background processing.
 
 **Request:**
 
@@ -234,9 +198,7 @@ Authenticates the user, creates an asynchronous model execution job, and schedul
 }
 ```
 
-**Successful response:**
-
-Status: `200 OK`
+**Response:** `200 OK`
 
 ```json
 {
@@ -244,27 +206,23 @@ Status: `200 OK`
 }
 ```
 
-The job is initially stored with a `pending` status.
-
-Background processing updates the job status and persists successful model execution details.
+The job is initially stored with a `pending` status. Background processing updates the status and persists successful execution details.
 
 ### GET /async_call_status
 
-Retrieves the execution status and response of an asynchronous job.
+Retrieves the execution status and result of an asynchronous job.
 
 **Query parameter:**
 
 - `job_id` — ID returned by `/async_call_model`
 
-**Example request:**
+**Example:**
 
 ```http
 GET /async_call_status?job_id=generated-job-uuid
 ```
 
-**Successful response:**
-
-Status: `200 OK`
+**Response:** `200 OK`
 
 ```json
 {
@@ -275,33 +233,40 @@ Status: `200 OK`
 
 Possible job statuses:
 
-- `pending` — Job has been created but execution has not started.
-- `running` — Model execution is in progress.
-- `completed` — Model execution finished successfully.
-- `failed` — Model execution encountered an error.
+- `pending` — Job created but not yet started
+- `running` — Model execution in progress
+- `completed` — Model execution completed successfully
+- `failed` — Model execution encountered an error
 
 For jobs that have not completed successfully, `response` is `null`.
 
-Users can retrieve only their own jobs. Requests for nonexistent jobs or jobs belonging to another user return HTTP `404 Not Found`.
+Nonexistent jobs and jobs belonging to another user return `404 Not Found`.
 
-## Validation and Error Handling
+## Request Validation and Error Handling
+
+The API uses Pydantic for request validation.
 
 - `prompt` is required and must be a string.
-- Empty prompts are rejected.
-- Invalid requests return HTTP `422 Unprocessable Entity`.
-- Missing, invalid, or inactive API keys return HTTP `401 Unauthorized`.
-- Nonexistent or unauthorized asynchronous jobs return HTTP `404 Not Found`.
-- Requests exceeding the model-call limit return HTTP `429 Too Many Requests`.
+- Empty and whitespace-only prompts are rejected.
+- Invalid request data returns `422 Unprocessable Entity`.
+- Invalid or missing API keys return `401 Unauthorized`.
+- Nonexistent or unauthorized jobs return `404 Not Found`.
+- Requests exceeding the model-call limit return `429 Too Many Requests`.
 
 ## Model Call Limit
 
-Each authenticated user is limited to a maximum of **three ML model calls**.
+Each authenticated user is allowed a maximum of **three model calls**.
 
-The limit is shared between `POST /call_model` and `POST /async_call_model`.
+The limit is shared between:
+
+- `POST /call_model`
+- `POST /async_call_model`
 
 Calls are counted when execution is accepted. Asynchronous jobs consume a call when they are created, including jobs that are pending or running. Failed model executions also consume a call.
 
-Once the limit is reached, additional model execution requests return HTTP `429 Too Many Requests`:
+After three calls, additional requests return:
+
+**Response:** `429 Too Many Requests`
 
 ```json
 {
@@ -309,40 +274,40 @@ Once the limit is reached, additional model execution requests return HTTP `429 
 }
 ```
 
-The quota is stored in PostgreSQL using the `calls_used` field on the `User` model.
+### Quota Implementation
 
-Quota reservations use an atomic database update to prevent concurrent requests from exceeding the limit.
-
-The quota is associated with the user rather than the API key, so multiple API keys belonging to the same user share the same limit.
-
-Retrieving asynchronous job status does not consume a model call.
+- The `User` model stores the persistent `calls_used` counter.
+- Quota reservations use an atomic database update.
+- Concurrent requests cannot reserve more than three calls for the same user.
+- The quota is associated with the user, not the API key.
+- Retrieving asynchronous job status does not consume a call.
+- The quota persists across application restarts.
 
 ## Testing
 
-The project includes automated tests covering:
+The project includes automated tests for:
 
-- API endpoint responses and request validation
+- API responses and request validation
 - API-key authentication
 - Database persistence
 - Synchronous and asynchronous model execution
-- Background job success and failure handling
-- Asynchronous job status retrieval and ownership validation
-- Per-user model-call limits
-- Shared quota enforcement across synchronous and asynchronous endpoints
+- Background job processing and failure handling
+- Job status retrieval and ownership validation
+- Per-user call limits
 - Transaction rollback behavior
 - PostgreSQL concurrency safety
 
-### Run Automated Tests:
+### Run SQLite-Based Tests
 
 ```bash
-pytest -v
+pytest -v -m "not postgres"
 ```
 
-Most tests use an isolated in-memory SQLite database.
+These tests use isolated in-memory SQLite databases and do not require PostgreSQL or a `.env` file.
 
-### PostgreSQL Concurrency Test
+### Run PostgreSQL Concurrency Test
 
-The PostgreSQL integration test verifies that simultaneous quota reservations cannot exceed the three-call limit.
+The PostgreSQL integration test verifies that concurrent quota reservations cannot exceed the three-call limit.
 
 Start PostgreSQL:
 
@@ -350,21 +315,43 @@ Start PostgreSQL:
 docker compose up -d db
 ```
 
-Run:
+Configure the database connection and initialize the tables:
 
 ```bash
-pytest tests/test_quota_postgres.py -v
+export DATABASE_URL=postgresql+psycopg://loka:loka@localhost:5432/loka_db
+python -m scripts.init_db
 ```
 
-The test creates a temporary user and executes ten concurrent reservation attempts. Exactly three reservations should succeed, while the remaining seven are rejected.
-
-The test requires the local PostgreSQL database to be running and initialized.
-
-To run the SQLite-based tests without the PostgreSQL integration test:
+Run the integration test:
 
 ```bash
-pytest -v -m "not postgres"
+pytest -m postgres -v
 ```
+
+The test creates a temporary user and performs ten concurrent quota reservation attempts.
+
+Expected result:
+
+- 3 successful reservations
+- 7 rejected reservations
+
+The test reads the database connection from the `DATABASE_URL` environment variable.
+
+If `DATABASE_URL` is missing or does not specify PostgreSQL, the test is automatically skipped.
+
+If PostgreSQL is configured but the database server is unavailable, the test will fail rather than skip.
+
+### Run All Tests
+
+With PostgreSQL running and `DATABASE_URL` configured as shown above:
+
+```bash
+pytest -v
+```
+
+This runs all tests, including the PostgreSQL concurrency test.
+
+If `DATABASE_URL` is missing or does not specify PostgreSQL, the concurrency test is skipped and the SQLite-based tests run normally.
 
 ## Code Quality
 
@@ -388,26 +375,54 @@ ruff format .
 
 ## Continuous Integration
 
-GitHub Actions runs the following checks on pushes and pull requests targeting `main` or `develop`:
+GitHub Actions is configured to run automated checks on pushes and pull requests targeting `main` and `develop`.
+
+The CI workflow includes:
 
 - Ruff linting
-- Ruff formatting
-- Automated tests
+- Ruff formatting checks
+- SQLite-based API tests
+- PostgreSQL concurrency integration test
 
-The PostgreSQL concurrency integration test requires a running PostgreSQL instance and is intended to be run separately unless the CI environment is configured to provide one.
+A PostgreSQL 16 service is started and initialized during CI before the integration test runs.
+
+The workflow provides the PostgreSQL `DATABASE_URL` automatically, allowing the concurrency test to execute without additional configuration.
+
+## Existing Database Migration
+
+Fresh databases are initialized automatically through Docker Compose using the current SQLAlchemy models.
+
+For databases created before the introduction of the model-call limit, the following migration is available:
+
+```text
+scripts/migrations/001_add_user_call_limit.sql
+```
+
+The migration adds the `calls_used` column and backfills the counter using existing model-call records and unfinished asynchronous jobs.
+
+Apply it only to an existing database that requires the migration:
+
+```bash
+docker compose exec -T db psql -v ON_ERROR_STOP=1 -U loka -d loka_db < scripts/migrations/001_add_user_call_limit.sql
+```
+
+**Important:** This migration must only be applied once because its historical data backfill is not safe to repeat.
+
+Migration tracking is managed manually using the `schema_migrations` table. Check whether `001_add_user_call_limit` has already been recorded before applying the migration.
 
 ## Implementation Notes
 
 - Synchronous model calls execute within the API request.
-- Asynchronous model calls use FastAPI BackgroundTasks and persist their execution status in PostgreSQL.
-- Job status retrieval is restricted to the authenticated job owner.
-- Model-call quota reservations are persisted before synchronous model execution.
+- Asynchronous model calls use FastAPI BackgroundTasks, with job statuses persisted in PostgreSQL.
+- Background tasks execute within the API process and are not automatically recovered after an application restart.
+- Users can access only their own asynchronous jobs.
+- Synchronous quota reservations are persisted before model execution.
 - Asynchronous job creation and quota reservation occur within the same database transaction.
-- The model-call limit is enforced per user and persists across application restarts.
+- Model-call quotas are enforced atomically and persist across application restarts.
 - Database migrations are managed manually for this assessment.
 
 ## Development Roadmap
 
 - [x] Task 1 — Basic API endpoints and tests
 - [x] Task 2 — Database persistence and API-key authentication
-- [x] Task 3 — Model-call limits and remaining requirements
+- [x] Task 3 — Docker Compose, asynchronous execution, job status tracking, and per-user call limits
