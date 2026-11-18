@@ -10,6 +10,7 @@ from app.database import get_db
 from app.jobs import execute_model_job
 from app.ml_model import super_chat_gpt_like_model
 from app.models import AsyncJob, ModelCall
+from app.quota import reserve_model_call
 from app.schemas import (
     AsyncJobStatusResponse,
     AsyncModelResponse,
@@ -30,15 +31,21 @@ def health_check() -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@app.post("/call_model", response_model=ModelResponse, status_code=201)
+@app.post(
+    "/call_model",
+    response_model=ModelResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 def call_model(
     request: ModelRequest,
     user_id: Annotated[str, Depends(get_current_user_id)],
     db: Annotated[Session, Depends(get_db)],
 ) -> ModelResponse:
     """Execute the ML model and persist the invocation result."""
-    timestamp = datetime.now(UTC)
+    reserve_model_call(db, user_id)
+    db.commit()
 
+    timestamp = datetime.now(UTC)
     start_time = perf_counter()
     response = super_chat_gpt_like_model(request.prompt)
     duration = perf_counter() - start_time
@@ -68,7 +75,7 @@ def async_call_model(
     user_id: Annotated[str, Depends(get_current_user_id)],
     db: Annotated[Session, Depends(get_db)],
 ) -> AsyncModelResponse:
-    """Create an asynchronous model job and return its ID."""
+    reserve_model_call(db, user_id)
 
     job = AsyncJob(
         user_id=user_id,
