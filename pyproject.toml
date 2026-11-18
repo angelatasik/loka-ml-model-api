@@ -27,6 +27,9 @@ include = ["app*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "postgres: tests requiring a running PostgreSQL database",
+]
 
 [tool.ruff]
 line-length = 88
